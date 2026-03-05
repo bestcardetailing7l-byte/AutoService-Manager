@@ -6,7 +6,7 @@ interface AppState {
   collaborators: Collaborator[];
   transactions: Transaction[];
   isLoading: boolean;
-  
+
   // Actions
   fetchData: () => Promise<void>;
   addService: (service: Omit<Service, 'id' | 'active'>) => Promise<void>;
@@ -20,6 +20,7 @@ interface AppState {
   deleteCollaborator: (id: string) => Promise<void>;
 
   addTransaction: (transaction: Omit<Transaction, 'id' | 'date'>) => Promise<void>;
+  updateTransaction: (id: string, transaction: Omit<Transaction, 'id' | 'date'>) => Promise<void>;
   deleteTransaction: (id: string) => Promise<void>;
 }
 
@@ -37,7 +38,7 @@ export const useStore = create<AppState>((set, get) => ({
         fetch('/api/collaborators'),
         fetch('/api/transactions')
       ]);
-      
+
       const services = await servicesRes.json();
       const collaborators = await collaboratorsRes.json();
       const transactions = await transactionsRes.json();
@@ -131,6 +132,18 @@ export const useStore = create<AppState>((set, get) => ({
     });
     const newTx = await res.json();
     set((state) => ({ transactions: [...state.transactions, newTx] }));
+  },
+
+  updateTransaction: async (id, transaction) => {
+    const res = await fetch(`/api/transactions/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(transaction)
+    });
+    const updatedTx = await res.json();
+    set((state) => ({
+      transactions: state.transactions.map((t) => (t.id === id ? updatedTx : t))
+    }));
   },
 
   deleteTransaction: async (id) => {

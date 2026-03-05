@@ -34,6 +34,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS transactions (
     id TEXT PRIMARY KEY,
     date TEXT NOT NULL,
+    customer_name TEXT,
     vehicle_plate TEXT,
     vehicle_model TEXT,
     service_id TEXT NOT NULL,
@@ -61,6 +62,12 @@ try {
   db.exec("ALTER TABLE collaborators ADD COLUMN commission_value REAL DEFAULT 0");
 } catch (e) {
   // Columns likely already exist
+}
+
+try {
+  db.exec("ALTER TABLE transactions ADD COLUMN customer_name TEXT");
+} catch (e) {
+  // Column likely already exists
 }
 
 // Insert default data if tables are empty
@@ -95,24 +102,24 @@ async function startServer() {
   app.get("/api/services", (req, res) => {
     const services = db.prepare("SELECT * FROM services").all();
     const commissions = db.prepare("SELECT * FROM service_commissions").all();
-    
+
     const result = services.map((s: any) => ({
       ...s,
       active: s.active === 1,
       commissions: commissions.filter((c: any) => c.service_id === s.id)
     }));
-    
+
     res.json(result);
   });
 
   app.post("/api/services", (req, res) => {
     const { name, category, default_price, commissions } = req.body;
     const id = uuidv4();
-    
+
     const transaction = db.transaction(() => {
       db.prepare("INSERT INTO services (id, name, category, default_price, active) VALUES (?, ?, ?, ?, 1)")
         .run(id, name, category, default_price);
-        
+
       if (commissions && Array.isArray(commissions)) {
         const insertComm = db.prepare("INSERT INTO service_commissions (id, service_id, name, commission_percent) VALUES (?, ?, ?, ?)");
         for (const c of commissions) {
@@ -120,9 +127,9 @@ async function startServer() {
         }
       }
     });
-    
+
     transaction();
-    
+
     const savedCommissions = db.prepare("SELECT * FROM service_commissions WHERE service_id = ?").all(id);
     res.json({ id, name, category, default_price, active: true, commissions: savedCommissions });
   });
@@ -130,14 +137,14 @@ async function startServer() {
   app.put("/api/services/:id", (req, res) => {
     const { id } = req.params;
     const { name, category, default_price, active, commissions } = req.body;
-    
+
     const transaction = db.transaction(() => {
       if (active !== undefined) {
         db.prepare("UPDATE services SET active = ? WHERE id = ?").run(active ? 1 : 0, id);
       } else {
         db.prepare("UPDATE services SET name = ?, category = ?, default_price = ? WHERE id = ?")
           .run(name, category, default_price, id);
-          
+
         if (commissions && Array.isArray(commissions)) {
           db.prepare("DELETE FROM service_commissions WHERE service_id = ?").run(id);
           const insertComm = db.prepare("INSERT INTO service_commissions (id, service_id, name, commission_percent) VALUES (?, ?, ?, ?)");
@@ -147,7 +154,7 @@ async function startServer() {
         }
       }
     });
-    
+
     transaction();
     res.json({ success: true });
   });
@@ -178,7 +185,7 @@ async function startServer() {
   app.put("/api/collaborators/:id", (req, res) => {
     const { id } = req.params;
     const { name, active, commission_type, commission_value } = req.body;
-    
+
     if (active !== undefined) {
       db.prepare("UPDATE collaborators SET active = ? WHERE id = ?").run(active ? 1 : 0, id);
     } else {
@@ -206,22 +213,54 @@ async function startServer() {
   });
 
   app.post("/api/transactions", (req, res) => {
-    const { vehicle_plate, vehicle_model, service_id, applied_price, discount_value, final_price, total_commission_value, transaction_collaborators, notes } = req.body;
+    const { customer_name, vehicle_plate, vehicle_model, service_id, applied_price, discount_value, final_price, total_commission_value, transaction_collaborators, notes } = req.body;
     const id = uuidv4();
     const date = new Date().toISOString();
 
-    const insertTx = db.prepare("INSERT INTO transactions (id, date, vehicle_plate, vehicle_model, service_id, applied_price, discount_value, final_price, total_commission_value, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    const insertTx = db.prepare("INSERT INTO transactions (id, date, customer_name, vehicle_plate, vehicle_model, service_id, applied_price, discount_value, final_price, total_commission_value, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
     const insertCollab = db.prepare("INSERT INTO transaction_collaborators (id, transaction_id, collaborator_id, stage_name, commission_value) VALUES (?, ?, ?, ?, ?)");
 
     const transaction = db.transaction(() => {
-      insertTx.run(id, date, vehicle_plate || null, vehicle_model || null, service_id, applied_price, discount_value, final_price, total_commission_value, notes || null);
+      insertTx.run(id, date, customer_name || null, vehicle_plate || null, vehicle_model || null, service_id, applied_price, discount_value, final_price, total_commission_value, notes || null);
       for (const tc of transaction_collaborators) {
         insertCollab.run(uuidv4(), id, tc.collaborator_id, tc.stage_name, tc.commission_value);
       }
     });
 
     transaction();
-    res.json({ id, date, vehicle_plate, vehicle_model, service_id, applied_price, discount_value, final_price, total_commission_value, transaction_collaborators, notes });
+    res.json({ id, date, customer_name, vehicle_plate, vehicle_model, service_id, applied_price, discount_value, final_price, total_commission_value, transaction_collaborators, notes });
+  });
+
+  app.put("/api/transactions/:id", (req, res) => {
+    try {
+      const { id } = req.params;
+      const { customer_name, vehicle_plate, vehicle_model, service_id, applied_price, discount_value, final_price, total_commission_value, transaction_collaborators, notes } = req.body;
+      console.log("PUT /api/transactions/:id payload:", req.body);
+
+      // We do not change the original date
+      const updateTx = db.prepare("UPDATE transactions SET customer_name = ?, vehicle_plate = ?, vehicle_model = ?, service_id = ?, applied_price = ?, discount_value = ?, final_price = ?, total_commission_value = ?, notes = ? WHERE id = ?");
+      const deleteCollabs = db.prepare("DELETE FROM transaction_collaborators WHERE transaction_id = ?");
+      const insertCollab = db.prepare("INSERT INTO transaction_collaborators (id, transaction_id, collaborator_id, stage_name, commission_value) VALUES (?, ?, ?, ?, ?)");
+
+      const transaction = db.transaction(() => {
+        updateTx.run(customer_name || null, vehicle_plate || null, vehicle_model || null, service_id, applied_price, discount_value, final_price, total_commission_value, notes || null, id);
+
+        // Re-insert collaborators
+        deleteCollabs.run(id);
+        for (const tc of transaction_collaborators) {
+          insertCollab.run(uuidv4(), id, tc.collaborator_id, tc.stage_name, tc.commission_value);
+        }
+      });
+
+      transaction();
+
+      // Return updated transaction (requires merging current date since we didn't update it)
+      const updatedRecord = db.prepare("SELECT * FROM transactions WHERE id = ?").get(id);
+      res.json({ ...updatedRecord, transaction_collaborators });
+    } catch (err) {
+      console.error("Error updating transaction:", err);
+      res.status(500).json({ error: "Failed to update" });
+    }
   });
 
   app.delete("/api/transactions/:id", (req, res) => {

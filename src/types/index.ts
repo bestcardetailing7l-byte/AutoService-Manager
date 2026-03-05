@@ -31,6 +31,7 @@ export interface TransactionCollaborator {
 export interface Transaction {
   id: string;
   date: string; // ISO string
+  customer_name?: string;
   vehicle_plate?: string;
   vehicle_model?: string;
   service_id: string;
